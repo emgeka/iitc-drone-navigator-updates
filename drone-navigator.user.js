@@ -2,10 +2,10 @@
 // @id           drone-navigator@emgeka
 // @name         IITC plugin: Drone Navigator (Beta)
 // @namespace    https://github.com/emgeka/iitc-drone-navigator
-// @version      0.1.0.17
+// @version      0.1.0.18
 // @updateURL    https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
 // @downloadURL  https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
-// @description  Drone Navigator 0.1.0-beta.17 – Drohnenrouten planen und Sprünge dokumentieren
+// @description  Drone Navigator 0.1.0-beta.18 – Drohnenrouten planen und Sprünge dokumentieren
 // @author       emgeka
 // @category     Layer
 // @match        https://intel.ingress.com/*
@@ -210,7 +210,7 @@ function droneNavigator(info) {
   const api={point,dist,wgs84,regular,bearing,route,coverage};
   if(typeof window==='undefined') return api;
   if(typeof window.plugin!=='function') window.plugin=Object.assign(function(){},window.plugin);
-  const currentVersion='0.1.0.17';
+  const currentVersion='0.1.0.18';
   if(window.plugin.droneNavigator) {
     // Older builds register the same namespace. Never start a second layer or write to its storage.
     if(!window.__dnDuplicateNotice){
@@ -254,7 +254,12 @@ function droneNavigator(info) {
     #dn-panel #dn-steps button{display:block;width:100%;margin:4px 0;text-align:left}
     #dn-panel .dn-need{margin:6px 0;padding:4px 0;border-top:1px solid #296079}
     #dn-panel .dn-need button{margin:2px 3px 2px 0}
-    #dn-panel .dn-need button:first-child{width:100%;text-align:left}
+    #dn-panel .dn-need>button:first-child{width:100%;text-align:left}
+    #dn-panel .key-actions{display:flex;gap:5px;margin:5px 0}
+    #dn-panel .key-actions button{margin:0;min-height:40px}
+    #dn-panel .key-actions button[aria-pressed=true]{color:#052130;background:#60e5e6;font-weight:650}
+    #dn-panel .key-actions button:last-child[aria-pressed=true]{background:#ffca7e}
+    #dn-panel .dn-avoid{width:100%;font-size:12px}
     #dn-panel #dn-profile{flex:1}
     #dn-panel #dn-Updates{flex:none;padding:3px 8px;min-height:32px;border-color:#296079;color:#7fe8fa}
     #dn-panel #dn-Updates.fresh{color:#092028;background:#60e5e6}
@@ -275,7 +280,7 @@ function droneNavigator(info) {
     @media(max-width:600px){#dn-panel .dn-head{padding:5px 8px} #dn-panel button{min-height:38px}}
     `;
     document.head.append(style);
-    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.17</small><button id="dn-home" title="Position und Größe zurücksetzen" aria-label="Position und Größe zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
+    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.18</small><button id="dn-home" title="Position und Größe zurücksetzen" aria-label="Position und Größe zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
     <div id="dn-progress" class="note" role="status" hidden></div>
     <button id="dn-continue" class="primary" hidden>Weiter prüfen · bis zu 12 Ansichten</button>
     <button id="dn-scan" hidden>Scan stoppen</button>
@@ -319,12 +324,11 @@ function droneNavigator(info) {
       <div id="dn-navwarn" class="warn" role="alert"></div>
       <button hidden id="dn-locate">Zur Drohne</button>
       <button hidden id="dn-resume">Vorige Route fortsetzen</button>
-      <div id="dn-needs" hidden><div class="warn" id="dn-needtitle"></div>
-        <details><summary>Schlüssel für diese Route</summary><div id="dn-neednote" class="note"></div><div id="dn-needlist"></div></details>
-      </div>
+      <div id="dn-needs" hidden><div class="warn" id="dn-needtitle"></div></div>
       <button id="dn-regularscan" hidden>Regulären Umweg suchen</button>
       <div id="dn-next" hidden>
         <div id="dn-hint" class="warn"></div>
+        <div id="dn-nextkey" hidden></div>
         <details><summary>Flugplan und Rücksprünge</summary><div id="dn-steps"></div></details>
         <div id="dn-sequence"></div><div class="row"><select id="dn-method" aria-label="Methode"><option>Direkt</option><option>ROT</option><option>KV</option><option>RV</option><option>RE</option><option>KDP</option></select>
         <button id="dn-append">+ Schritt</button><button id="dn-undo">Zurücksetzen</button></div>
@@ -333,13 +337,17 @@ function droneNavigator(info) {
           <div class="row"><select id="dn-result" aria-label="Ergebnis"><option>Nicht sichtbar</option><option>Nicht anwählbar</option><option>Zu weit entfernt</option><option>Sonstiger Abbruch</option></select><button id="dn-fail">Umplanen</button></div>
         </details>
       </div>
+      <details id="dn-otherkeys" open hidden><summary id="dn-othersummary">Schlüssel für diese Route</summary>
+        <div id="dn-neednote" class="note"></div><div id="dn-needlist"></div>
+      </details>
       <button id="dn-comparemode" hidden></button>
       <div id="dn-variant" class="note" role="status"></div>
       <button id="dn-take" hidden>Alternative übernehmen</button>
       <details><summary>Schlüssel und Routing</summary>
         <div class="note">Safe minimiert lange Sprünge. <b style="color:#62e8f4">Hop</b>timized minimiert alle Sprünge. Mit Key Assisted nutzt Safe fehlende Schlüssel nur bei einer Lücke. Hoptimized plant sie auch für Abkürzungen ein. Bei gleich vielen Sprüngen gewinnt der geringere Schlüsselbedarf. Theoretisch ignoriert den Bestand.</div>
-        <div class="note">IITC Keys wird nur gelesen. Eigene Bestätigungen bleiben lokal. Portal auf der Karte auswählen, um den Bestand zu ergänzen.</div>
-        <button id="dn-selectedkey" hidden></button>
+        <div class="note">Eigene Angaben gelten lokal. Positive Bestände aus IITC Keys lassen sich im Key Manager ändern. „Nicht vorhanden“ lässt die Route bestehen. Bei Key Assisted kannst du fehlende Schlüssel später besorgen.</div>
+        <div id="dn-keywhere" class="note"></div>
+        <div id="dn-selectedkey" hidden></div>
         <button id="dn-unblock" hidden>Ausgeschlossene Schlüssel wieder zulassen</button>
       </details>
       <details><summary>Reichweite und Besuche</summary>
@@ -711,7 +719,12 @@ function droneNavigator(info) {
       put('count',cache.size+' Portale in der Sitzung · '+skip.size+' Richtungen ausgeschlossen');
     }
     const localKey=storage+'.confirmedKeys';
-    const blocked=new Set();
+    const blocked=new Set(), absent=new Set();
+    const absentKey=storage+'.absentKeys';
+    try {
+      const ids=JSON.parse(localStorage.getItem(absentKey)||'[]');
+      if(Array.isArray(ids)) for(const id of ids) if(typeof id==='string') absent.add(id);
+    } catch {put('keywarn','Fehlende Schlüssel nicht lesbar.');}
     let confirmed=new Set(),choice=null;
     try {
       const ids=JSON.parse(localStorage.getItem(localKey)||'[]');
@@ -731,11 +744,12 @@ function droneNavigator(info) {
       const raw=window.plugin.keys?.keys?.[id];
       if(Number.isSafeInteger(+raw)&&+raw>0) return raw+' × laut IITC Keys';
       if(confirmed.has(id)) return 'lokal bestätigt';
-      return raw===0||raw==='0'?'fehlt':'Bestand prüfen';
+      return absent.has(id)||raw===0||raw==='0'?'Schlüssel fehlt':'Schlüssel ungeklärt';
     }
     function markKey(id,value){
-      if(value){confirmed.add(id);blocked.delete(id);}else confirmed.delete(id);
-      try {localStorage.setItem(localKey,JSON.stringify([...confirmed]));put('keywarn','');}
+      if(value){confirmed.add(id);absent.delete(id);blocked.delete(id);}
+      else {confirmed.delete(id);if(value===false) absent.add(id);else absent.delete(id);}
+      try {localStorage.setItem(localKey,JSON.stringify([...confirmed]));localStorage.setItem(absentKey,JSON.stringify([...absent]));put('keywarn','');}
       catch {put('keywarn','Schlüsseländerung nur für diese Sitzung.');}
       keyChanged();
     }
@@ -748,6 +762,34 @@ function droneNavigator(info) {
       const jumps=needs(list,opt),missing=jumps.filter(j=>!opt.keys.has(j.portal.id));
       return {jumps,missing};
     }
+    function keyButton(host,label,fn){
+      const b=document.createElement('button');
+      b.textContent=label;b.onclick=fn;host.append(b);return b;
+    }
+    function keyActions(host,p,opt,showName=true){
+      const id=p.id,raw=window.plugin.keys?.keys?.[id];
+      const imported=Number.isSafeInteger(+raw)&&+raw>0;
+      const note=document.createElement('div');note.className='note';
+      note.textContent=(showName?'Schlüssel für '+p.name:'Schlüssel')+' · '+keyStatus(id);
+      host.append(note);
+      if(imported){
+        if(confirmed.has(id)) keyButton(host,'Lokale Bestätigung entfernen',()=>markKey(id,null));
+        return;
+      }
+      const group=document.createElement('div');group.className='key-actions';
+      for(const yes of [true,false]){
+        const label=yes?'Vorhanden':'Nicht vorhanden';
+        const chosen=yes?confirmed.has(id):!confirmed.has(id)&&(absent.has(id)||raw===0||raw==='0');
+        const b=keyButton(group,(chosen?'✓ ':'')+label,()=>markKey(id,yes));
+        b.setAttribute?.('aria-label',p.name+' · Schlüssel '+label.toLowerCase());
+        b.setAttribute?.('aria-pressed',String(chosen));
+      }
+      host.append(group);
+      if(host!==el('selectedkey')&&opt.assisted&&!opt.keys.has(id)){
+        const avoid=keyButton(host,'Ohne diesen Schlüssel neu planen',()=>{blocked.add(id);return plan();});
+        avoid.className='dn-avoid';avoid.disabled=!!scan;
+      }
+    }
     function keyPanel(){
       const opt=routing(),{jumps,missing}=describe(path,opt);
       const usesKeys=['safe','hop'].includes(opt.profile);
@@ -755,9 +797,11 @@ function droneNavigator(info) {
       const hints={regular:'Nur reguläre Sprünge.',safe:'Regulär bevorzugt.',hop:'Möglichst wenige Sprünge.',theory:'Theoretisch · ohne Schlüsselprüfung.'};
       const hint=opt.assisted?(opt.profile==='hop'?'Wenigste Sprünge, auch mit neuen Schlüsseln.':'Neue Schlüssel nur bei Bedarf.'):hints[opt.profile];
       put('keyinfo',hint+(usesKeys?' '+(window.plugin.keys?.keys?'IITC Keys':'Lokal')+' · '+opt.keys.size+' Portale mit Schlüssel.':''));
-      el('selectedkey').hidden=!selected;
-      if(selected) put('selectedkey',confirmed.has(selected.id)?'Bestätigung entfernen':opt.keys.has(selected.id)?'Schlüssel in IITC Keys':'Schlüssel vorhanden');
-      el('selectedkey').disabled=!!selected && !confirmed.has(selected.id) && opt.keys.has(selected.id);
+      const target=selected&&jumps.find(j=>j.portal.id===selected.id);
+      put('keywhere',target?selected.name+' · Schlüssel bei Sprung '+target.step+' bearbeiten.':selected?'':'Für weitere Schlüssel ein Portal auf der Karte auswählen.');
+      el('selectedkey').hidden=!selected||!!target;
+      el('selectedkey').replaceChildren();
+      if(!el('selectedkey').hidden) keyActions(el('selectedkey'),selected,opt);
       el('unblock').hidden=!blocked.size;
       el('comparemode').hidden=!path[1]||!usesKeys||!!scan||!!choice;
       put('comparemode',opt.profile==='safe'?'Mit Hoptimized vergleichen':'Mit Safe vergleichen');
@@ -767,21 +811,21 @@ function droneNavigator(info) {
       const list=el('needlist');list.replaceChildren();
       el('needs').hidden=!jumps.length;
       put('needtitle',jumps.length+(jumps.length===1?' langer Sprung · ':' lange Sprünge · ')+(missing.length?missing.length+' Schlüssel offen':'alle Schlüssel erfasst'));
-      put('neednote',missing.length?'Offene Schlüssel zuerst. Umwege können Schlüssel sparen.':'Ein Schlüssel garantiert keinen Sprung.');
-      const button=(host,label,fn)=>{
-        const b=document.createElement('button');b.textContent=label;b.onclick=fn;host.append(b);
-      };
-      for(const {portal:p,step} of [...missing,...jumps.filter(j=>opt.keys.has(j.portal.id))]){
+      const next=el('nextkey');next.replaceChildren();
+      const first=jumps[0]?.step===1;
+      next.hidden=!first;
+      if(first) keyActions(next,jumps[0].portal,opt);
+      const later=jumps.filter(j=>j.step!==1);
+      el('otherkeys').hidden=!later.length;
+      put('othersummary',first?'Weitere Schlüssel für diese Route':'Schlüssel für diese Route');
+      put('neednote','Portal antippen, um es auf der Karte zu zeigen.');
+      for(const {portal:p,step} of later){
         const row=document.createElement('div');row.className='dn-need';
-        button(row,step+'. '+p.name+' · '+keyStatus(p.id),()=>map.panTo(ll(p)));
-        if(!opt.keys.has(p.id)){
-          button(row,'Schon vorhanden',()=>markKey(p.id,true));
-          if(opt.assisted) button(row,'Nicht erreichbar',()=>{blocked.add(p.id);plan();});
-        } else if(confirmed.has(p.id)) button(row,'Bestätigung entfernen',()=>markKey(p.id,false));
+        keyButton(row,step+'. '+p.name,()=>map.panTo(ll(p)));
+        keyActions(row,p,opt,false);
         list.append(row);
       }
     }
-    click('selectedkey',()=>{if(selected) markKey(selected.id,!confirmed.has(selected.id));});
     click('unblock',()=>{blocked.clear();render();});
     async function compareProfile(automatic=false){
       if(!path[1]||scan) return;
@@ -1038,7 +1082,7 @@ function droneNavigator(info) {
         btn.textContent=i+'. '+b.name+' · '+meters(a,b)+' · '+(normal?'regulär':experimental?'experimentell':'lang')+(normal?'':' · '+keyStatus(b.id))+' · zurück '+back;
         btn.onclick=()=>map.panTo(ll(b));
         el('steps').append(btn);
-        if(i===1) put('hint','Weiter zu '+b.name+' · '+meters(a,b)+(experimental?' · experimentell':'')+(normal?'':' · '+keyStatus(b.id)+' · unsicher')+(back==='regulär'?'':' · Rücksprung '+back));
+        if(i===1) put('hint','Weiter zu '+b.name+' · '+meters(a,b)+(experimental?' · experimentell':'')+(normal?'':' · langer Sprung · unsicher')+(back==='regulär'?'':' · Rücksprung '+back));
       }
     }
     function clearPlan(msg='',discard=false) {
@@ -1517,7 +1561,7 @@ else {
     const source=new URL(document.currentScript?.src);
     if(source.hostname==='plugin.iitcm.localhost') fileName=decodeURIComponent(source.pathname.split('/').pop());
   } catch {}
-  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({fileName,script:{name:'Drone Navigator',version:'0.1.0.17',description:'Drohnenrouten für IITC'}})+');';
+  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({fileName,script:{name:'Drone Navigator',version:'0.1.0.18',description:'Drohnenrouten für IITC'}})+');';
   (document.head||document.documentElement).appendChild(script);
   script.remove();
 }
