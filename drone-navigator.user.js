@@ -2,10 +2,10 @@
 // @id           drone-navigator@emgeka
 // @name         IITC plugin: Drone Navigator (Beta)
 // @namespace    https://github.com/emgeka/iitc-drone-navigator
-// @version      0.1.0.16
+// @version      0.1.0.17
 // @updateURL    https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
 // @downloadURL  https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
-// @description  Drone Navigator 0.1.0-beta.16 – Drohnenrouten planen und Sprünge dokumentieren
+// @description  Drone Navigator 0.1.0-beta.17 – Drohnenrouten planen und Sprünge dokumentieren
 // @author       emgeka
 // @category     Layer
 // @match        https://intel.ingress.com/*
@@ -210,7 +210,7 @@ function droneNavigator(info) {
   const api={point,dist,wgs84,regular,bearing,route,coverage};
   if(typeof window==='undefined') return api;
   if(typeof window.plugin!=='function') window.plugin=Object.assign(function(){},window.plugin);
-  const currentVersion='0.1.0.16';
+  const currentVersion='0.1.0.17';
   if(window.plugin.droneNavigator) {
     // Older builds register the same namespace. Never start a second layer or write to its storage.
     if(!window.__dnDuplicateNotice){
@@ -265,10 +265,17 @@ function droneNavigator(info) {
     #dn-panel .dn-color input{width:100%;min-width:0;height:40px;margin:0;padding:3px;border:1px solid #336079;background:#153348;border-radius:6px}
     #dn-panel .dn-color input[type=text]{font:14px monospace;text-align:center}
     #dn-panel .dn-color input[type=color]{cursor:pointer}
+    #dn-panel .body{flex:1 1 auto;padding-bottom:48px}
+    #dn-panel .dn-grip{position:absolute;bottom:0;right:0;width:42px;height:42px;touch-action:none;user-select:none;cursor:nwse-resize;
+      color:#77ede5;background:linear-gradient(135deg,transparent 30%,#10293d 59%);display:flex;align-items:end;justify-content:end;padding:7px}
+    #dn-panel .dn-grip::after{content:"";width:16px;height:16px;background:repeating-linear-gradient(135deg,transparent 0 3px,currentColor 3px 5px);clip-path:polygon(100% 0,100% 100%,0 100%)}
+    #dn-panel #dn-west{left:0;right:auto;transform:scaleX(-1);cursor:nesw-resize}
+    #dn-panel .dn-grip[hidden]{display:none}
+    #dn-panel .dn-grip:focus-visible{outline:2px solid #77ede5;outline-offset:-3px}
     @media(max-width:600px){#dn-panel .dn-head{padding:5px 8px} #dn-panel button{min-height:38px}}
     `;
     document.head.append(style);
-    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.16</small><button id="dn-home" title="Position zurücksetzen" aria-label="Position zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
+    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.17</small><button id="dn-home" title="Position und Größe zurücksetzen" aria-label="Position und Größe zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
     <div id="dn-progress" class="note" role="status" hidden></div>
     <button id="dn-continue" class="primary" hidden>Weiter prüfen · bis zu 12 Ansichten</button>
     <button id="dn-scan" hidden>Scan stoppen</button>
@@ -377,7 +384,9 @@ function droneNavigator(info) {
         </details>
         <div id="dn-history"></div><button id="dn-clear">Lokales Protokoll löschen</button>
       </details>
-    </div>`;
+    </div>
+    <span class="dn-grip" id="dn-west" tabindex="0" role="group" title="Größe ändern" aria-label="Größe links mit Pfeiltasten ändern"></span>
+    <span class="dn-grip" id="dn-east" tabindex="0" role="group" title="Größe ändern" aria-label="Größe rechts mit Pfeiltasten ändern"></span>`;
     const el=id=>box.querySelector('#dn-'+id);
     const put=(id,t)=>{el(id).textContent=t};
     const colorKey=storage+'.routeColors';
@@ -592,9 +601,23 @@ function droneNavigator(info) {
     // Work in map pixels, clipped to the visible viewport and mobile toolbars.
     const host=map.getContainer(), head=box.querySelector('.dn-head');
     const viewport=window.visualViewport;
-    let pos=null, drag=null, frame=0;
-    function place(){
-      if(!active) return;
+    const frameKey=storage+'.window';
+    let pos=null,size=null,drag=null,frame=0;
+    try {
+      const v=JSON.parse(localStorage.getItem(frameKey)||'null');
+      if(v&&Number.isFinite(v.x)&&Number.isFinite(v.y)){
+        pos={x:v.x,y:v.y};
+        if(Number.isFinite(v.width)&&Number.isFinite(v.height)&&v.width>0&&v.height>0)
+          size={width:v.width,height:v.height};
+      }
+    } catch {}
+    function saveFrame(){
+      try {
+        if(pos) localStorage.setItem(frameKey,JSON.stringify({...pos,...size}));
+        else localStorage.removeItem(frameKey);
+      } catch {}
+    }
+    function bounds(){
       const r=host.getBoundingClientRect();
       const vx=viewport?.offsetLeft||0, vy=viewport?.offsetTop||0;
       const mobile=window.matchMedia('(pointer:coarse),(max-width:900px)').matches;
@@ -602,36 +625,64 @@ function droneNavigator(info) {
       const right=Math.min(host.clientWidth,vx+(viewport?.width||innerWidth)-r.left)-8;
       const bottom=Math.min(host.clientHeight,vy+(viewport?.height||innerHeight)-r.top);
       const h=bottom-top;
-      if(h<=0||right<=left) return;
       const reserve=mobile?Math.min(96,Math.max(8,h-164)):30;
-      box.style.width=Math.min(316,right-left)+'px';
-      box.style.maxHeight=Math.max(54,Math.min(h-reserve,h*(mobile ? .62 : .72)))+'px';
-      const maxX=right-box.offsetWidth, maxY=bottom-reserve-box.offsetHeight;
-      const x=Math.max(left,Math.min(maxX,pos?.x??maxX));
-      const y=Math.max(top,Math.min(maxY,pos?.y??(mobile?top+48:maxY)));
-      box.style.left=x+'px';box.style.top=y+'px';
+      return {mobile,left,top,right,h,maxW:right-left,maxH:h-reserve};
+    }
+    const fit=(n,min,max)=>Math.min(max,Math.max(min,n));
+    function place(){
+      if(!active||!host?.getBoundingClientRect) return;
+      const {mobile,left,top,right,h,maxW,maxH}=bounds();
+      if(maxW<=0||maxH<=0) return;
+      const height=size?fit(size.height,180,maxH):fit(h*(mobile ? .62 : .72),54,maxH);
+      box.style.width=fit(size?.width??316,280,maxW)+'px';
+      box.style.maxHeight=(body.hidden?maxH:height)+'px';
+      box.style.height=size&&!body.hidden?height+'px':'auto';
+      const maxX=right-box.offsetWidth,maxY=top+maxH-box.offsetHeight;
+      box.style.left=fit(pos?.x??maxX,left,maxX)+'px';
+      box.style.top=fit(pos?.y??(mobile?top+48:maxY),top,maxY)+'px';
     }
     function queuePlace(){
       if(!frame) frame=requestAnimationFrame(()=>{frame=0;place()});
     }
-    const observer=window.ResizeObserver?new ResizeObserver(queuePlace):null;
-    head.addEventListener('pointerdown',e=>{
-      if(!e.isPrimary||e.button!==0||e.target.closest('button')) return;
-      e.stopPropagation();e.preventDefault();
-      head.setPointerCapture(e.pointerId);
-      drag={id:e.pointerId,x:e.clientX-box.offsetLeft,y:e.clientY-box.offsetTop};
-      head.classList.add('moving');
-    });
-    head.addEventListener('pointermove',e=>{
-      if(drag?.id!==e.pointerId) return;
-      pos={x:e.clientX-drag.x,y:e.clientY-drag.y};queuePlace();
-    });
-    function stopDrag(){
-      drag=null;head.classList.remove('moving');
+    const rect=()=>({x:box.offsetLeft,y:box.offsetTop,width:box.offsetWidth,height:box.offsetHeight});
+    function adjust(kind,r,dx,dy){
+      const {left,top,maxW,maxH}=bounds();
+      if(maxW<=0||maxH<=0) return;
+      if(kind==='move'){
+        pos={x:fit(r.x+dx,left,left+maxW-r.width),y:fit(r.y+dy,top,top+maxH-r.height)};
+      } else {
+        const west=kind==='west';
+        const width=fit(r.width+(west?-dx:dx),280,maxW),height=fit(r.height+dy,180,maxH);
+        size={width,height};
+        pos={x:fit(west?r.x+r.width-width:r.x,left,left+maxW-width),y:fit(r.y,top,top+maxH-height)};
+      }
+      queuePlace();
     }
-    head.addEventListener('lostpointercapture',stopDrag);
-    head.addEventListener('pointercancel',stopDrag);
-    el('home').onclick=()=>{pos=null;place()};
+    const observer=window.ResizeObserver?new ResizeObserver(queuePlace):null;
+    function stopDrag(e){
+      if(!drag||(e&&drag.id!==e.pointerId)) return;
+      drag=null;head.classList.remove('moving');saveFrame();
+    }
+    for(const kind of ['move','west','east']){
+      const handle=kind==='move'?head:el(kind);
+      handle.addEventListener('pointerdown',e=>{
+        if(drag||!e.isPrimary||e.button!==0||e.target.closest('button')) return;
+        e.stopPropagation();e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        drag={id:e.pointerId,x:e.clientX,y:e.clientY,r:rect()};
+        if(kind==='move') head.classList.add('moving');
+      });
+      handle.addEventListener('pointermove',e=>{
+        if(drag?.id===e.pointerId) adjust(kind,drag.r,e.clientX-drag.x,e.clientY-drag.y);
+      });
+      for(const event of ['pointerup','lostpointercapture','pointercancel']) handle.addEventListener(event,stopDrag);
+      if(kind!=='move') handle.addEventListener('keydown',e=>{
+        const delta={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];
+        if(!delta||drag) return;
+        e.preventDefault();e.stopPropagation();adjust(kind,rect(),...delta);place();saveFrame();
+      });
+    }
+    el('home').onclick=()=>{stopDrag();pos=size=null;saveFrame();place()};
     L.DomEvent.disableClickPropagation(box);
     L.DomEvent.disableScrollPropagation(box);
     const ll=p=>[p.lat,p.lng];
@@ -1189,7 +1240,7 @@ function droneNavigator(info) {
       clearPlan();
     }
     function click(id,fn) {el(id).onclick=fn;}
-    click('fold',()=>{body.hidden=!body.hidden;put('fold',body.hidden?'+':'−')});
+    click('fold',()=>{body.hidden=!body.hidden;el('west').hidden=el('east').hidden=body.hidden;put('fold',body.hidden?'+':'−');place()});
     click('start',()=>choose('Start',selected));
     click('end',()=>choose('Ziel',selected));
     click('swap',()=>{[start,end]=[end,start];plan()});
@@ -1466,7 +1517,7 @@ else {
     const source=new URL(document.currentScript?.src);
     if(source.hostname==='plugin.iitcm.localhost') fileName=decodeURIComponent(source.pathname.split('/').pop());
   } catch {}
-  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({fileName,script:{name:'Drone Navigator',version:'0.1.0.16',description:'Drohnenrouten für IITC'}})+');';
+  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({fileName,script:{name:'Drone Navigator',version:'0.1.0.17',description:'Drohnenrouten für IITC'}})+');';
   (document.head||document.documentElement).appendChild(script);
   script.remove();
 }
