@@ -2,10 +2,10 @@
 // @id           drone-navigator@emgeka
 // @name         IITC plugin: Drone Navigator (Beta)
 // @namespace    https://github.com/emgeka/iitc-drone-navigator
-// @version      0.1.0.15
+// @version      0.1.0.16
 // @updateURL    https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
 // @downloadURL  https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
-// @description  Drone Navigator 0.1.0-beta.15 – Drohnenrouten planen und Sprünge dokumentieren
+// @description  Drone Navigator 0.1.0-beta.16 – Drohnenrouten planen und Sprünge dokumentieren
 // @author       emgeka
 // @category     Layer
 // @match        https://intel.ingress.com/*
@@ -210,7 +210,16 @@ function droneNavigator(info) {
   const api={point,dist,wgs84,regular,bearing,route,coverage};
   if(typeof window==='undefined') return api;
   if(typeof window.plugin!=='function') window.plugin=Object.assign(function(){},window.plugin);
-  if(window.plugin.droneNavigator) return;
+  const currentVersion='0.1.0.16';
+  if(window.plugin.droneNavigator) {
+    // Older builds register the same namespace. Never start a second layer or write to its storage.
+    if(!window.__dnDuplicateNotice){
+      window.__dnDuplicateNotice=true;
+      window.alert?.('Drone Navigator wurde mehrfach geladen. Eine andere Kopie ist bereits aktiv. Bitte in IITC unter Plugins nur eine Kopie aktivieren und IITC neu laden. Diese Kopie wurde übersprungen: '+(info?.fileName||currentVersion));
+    }
+    return;
+  }
+  api.version=currentVersion;
   window.plugin.droneNavigator=api;
   function setup() {
     const L=window.L, map=window.map, layer=L.layerGroup();
@@ -259,7 +268,7 @@ function droneNavigator(info) {
     @media(max-width:600px){#dn-panel .dn-head{padding:5px 8px} #dn-panel button{min-height:38px}}
     `;
     document.head.append(style);
-    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.15</small><button id="dn-home" title="Position zurücksetzen" aria-label="Position zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
+    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.16</small><button id="dn-home" title="Position zurücksetzen" aria-label="Position zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
     <div id="dn-progress" class="note" role="status" hidden></div>
     <button id="dn-continue" class="primary" hidden>Weiter prüfen · bis zu 12 Ansichten</button>
     <button id="dn-scan" hidden>Scan stoppen</button>
@@ -267,11 +276,21 @@ function droneNavigator(info) {
       <button id="dn-Updates" aria-expanded="false" aria-controls="dn-Channels">Updates ▾</button>
       <section id="dn-Channels" hidden aria-label="Update-Kanal">
         <div id="dn-Installed" class="note"></div>
+        <div id="dn-Native" hidden>
+          <div class="note">IITC Mobile aktualisiert aktivierte Plugins beim Start entsprechend dem Prüfintervall. Bei „Erweiterung aktualisiert“ auf „IITC neuladen“ tippen.</div>
+          <details><summary>Jetzt aktualisieren</summary>
+            <p>Einstellungen → Erweiterte Einstellungen → Updates für Benutzerplugins → Pluginupdate erzwingen</p>
+            <p class="note">Prüft alle aktivierten Benutzerplugins. Für automatische Prüfungen z. B. „1 Tag“ einstellen. Erneutes Hinzufügen per URL oder Datei kann Kopien anlegen.</p>
+          </details>
+          <div class="note" id="dn-File"></div>
+          <div class="note" id="dn-After" role="status"></div>
+          <button id="dn-Reload" hidden>IITC neu laden</button>
+        </div>
         <div class="row"><button id="dn-Stable">Stable</button><button id="dn-Beta">Beta</button></div>
         <button id="dn-Check">Jetzt nach Updates suchen</button>
         <div id="dn-ChannelStatus" role="status"></div>
         <div id="dn-Install" hidden>
-          <div class="row"><a id="dn-Link" target="_blank" rel="noopener noreferrer" style="color:#65e8cf">Update installieren ↗</a>
+          <div class="row"><a id="dn-Link" target="_blank" rel="noopener noreferrer" style="color:#65e8cf">Skript öffnen ↗</a>
           <button id="dn-CopyLink">URL kopieren</button></div>
           <input readonly hidden id="dn-Address" aria-label="Installationsadresse">
         </div>
@@ -410,7 +429,26 @@ function droneNavigator(info) {
       stable:{name:'Stable',url:feed+'stable/drone-navigator.user.js'},
       beta:{name:'Beta',url:feed+'drone-navigator.user.js'}
     };
-    const installed=info?.script?.version || '0.1.0.15';
+    const installed=currentVersion;
+    const native=typeof window.app?.getVersionCode==='function'||/IITC-Mobile\//i.test(window.navigator?.userAgent||'');
+    const lastKey=prefix+'lastRun.'+activeChannel;
+    el('Native').hidden=!native;
+    if(native){
+      put('Check','Version auf GitHub prüfen');
+      put('File',info?.fileName?'Aktive Datei · '+info.fileName:'');
+      el('Reload').hidden=typeof window.app?.reloadIITC!=='function';
+      el('Reload').onclick=()=>{
+        if(window.confirm('IITC mit den bereits installierten Dateien neu laden? Eine laufende Routenprüfung wird beendet.')) window.app.reloadIITC(false);
+      };
+      try {
+        const previous=localStorage.getItem(lastKey);
+        if(previous && /^\d+(?:\.\d+){2,3}$/.test(previous) && previous!==installed){
+          put('After',compareVersions(installed,previous)>0?'Aktualisiert von '+previous+' auf '+installed:
+            'Vorher lief '+previous+'. Bitte auf mehrere aktive Kopien prüfen.');
+        }
+        localStorage.setItem(lastKey,installed);
+      } catch {}
+    }
     const cacheKey=prefix+'update.'+activeChannel+'.'+installed;
     const versionOK=v=>typeof v==='string' && /^\d{1,8}(?:\.\d{1,8}){2,3}$/.test(v);
     function compareVersions(a,b) {
@@ -424,7 +462,7 @@ function droneNavigator(info) {
     let cachedUpdate;try {cachedUpdate=JSON.parse(localStorage.getItem(cacheKey)||'null');} catch {}
     let latest=versionOK(cachedUpdate?.version) && Number.isSafeInteger(cachedUpdate.at)?cachedUpdate:null;
     let selectedChannel=activeChannel, checkId=0, controller, running=null, checkFailed=false;
-    el('Installed').textContent='Installiert · '+channels[activeChannel].name+' '+installed;
+    el('Installed').textContent='Aktiv · '+channels[activeChannel].name+' '+installed;
     function badge() {
       const newer=!checkFailed && latest && compareVersions(latest.version,installed)>0;
       el('Updates').classList.toggle('fresh',!!newer);
@@ -478,7 +516,10 @@ function droneNavigator(info) {
       const time=new Date(latest.at).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'});
       status.textContent=(cmp>0?'Neue Version verfügbar':cmp===0?'Du bist auf dem aktuellen Stand':'Installierte Version ist neuer')+
         ' · GitHub '+latest.version+' · Geprüft am '+time;
-      if(cmp>0) installLink(channels[activeChannel],'Update installieren');
+      if(cmp>0) {
+        if(native) status.textContent+=' · Bitte über IITC aktualisieren. Siehe „Jetzt aktualisieren“.';
+        else installLink(channels[activeChannel],'Skript öffnen');
+      }
     }
     function checkActive(force=false) {
       if(running) return running;
@@ -520,7 +561,8 @@ function droneNavigator(info) {
           return;
         }
         status.textContent=target.name+' '+version+' verfügbar. Zum Wechsel einmal in IITC installieren.';
-        installLink(target,'Installation öffnen');
+        if(native) status.textContent+=' Vor dem Kanalwechsel doppelte Kopien vermeiden.';
+        else installLink(target,'Skript öffnen');
       } catch {
         if(seq===checkId) status.textContent='GitHub-Prüfung fehlgeschlagen. Zum Wiederholen erneut auf '+target.name+' tippen.';
       }
@@ -542,7 +584,9 @@ function droneNavigator(info) {
       }
     };
 
-    return ()=>checkActive(false);
+    // On IITC Mobile the host checks enabled user plugins at its configured interval,
+    // replaces the original file and offers a reload. Do not fetch a second copy automatically.
+    return ()=>native?showResult():checkActive(false);
     })();
     const body=box.querySelector('.body');
     // Work in map pixels, clipped to the visible viewport and mobile toolbars.
@@ -1417,7 +1461,12 @@ function droneNavigator(info) {
 if(typeof window==='undefined' && typeof module!=='undefined') module.exports=droneNavigator({});
 else {
   const script=document.createElement('script');
-  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({script:{name:'Drone Navigator',version:'0.1.0.15',description:'Drohnenrouten für IITC'}})+');';
+  let fileName='';
+  try {
+    const source=new URL(document.currentScript?.src);
+    if(source.hostname==='plugin.iitcm.localhost') fileName=decodeURIComponent(source.pathname.split('/').pop());
+  } catch {}
+  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({fileName,script:{name:'Drone Navigator',version:'0.1.0.16',description:'Drohnenrouten für IITC'}})+');';
   (document.head||document.documentElement).appendChild(script);
   script.remove();
 }
