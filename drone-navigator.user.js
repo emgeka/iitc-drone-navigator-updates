@@ -2,10 +2,10 @@
 // @id           drone-navigator@emgeka
 // @name         IITC plugin: Drone Navigator (Beta)
 // @namespace    https://github.com/emgeka/iitc-drone-navigator
-// @version      0.1.0.13
+// @version      0.1.0.15
 // @updateURL    https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
 // @downloadURL  https://raw.githubusercontent.com/emgeka/iitc-drone-navigator-updates/main/drone-navigator.user.js
-// @description  Drone Navigator 0.1.0-beta.13 – Drohnenrouten planen und Sprünge dokumentieren
+// @description  Drone Navigator 0.1.0-beta.15 – Drohnenrouten planen und Sprünge dokumentieren
 // @author       emgeka
 // @category     Layer
 // @match        https://intel.ingress.com/*
@@ -54,6 +54,28 @@ function droneNavigator(info) {
     // L16 cells are smaller than 400 m across. Radius is at least 400 m.
     if(d>radius+400) return false;
     const c=b.corners || (b.corners=cell(b.v));
+    return touches(a,c,radius);
+  }
+  // Walk the L16 grid across shared edges, including cells with no loaded portals.
+  function coverage(a,radius) {
+    if(!(radius>=400 && radius<=700)) return [];
+    const queue=[cell(a.v)], seen=new Set(), rings=[];
+    for(let n=0;n<queue.length;n++) {
+      const c=queue[n], center=unit(c[0].map((_,j)=>c.reduce((sum,p)=>sum+p[j],0)));
+      const key=center.map(x=>x.toFixed(10)).join(',');
+      if(seen.has(key)) continue;
+      seen.add(key);
+      if(n && !touches(a,c,radius)) continue;
+      rings.push(c.map(([x,y,z])=>[Math.atan2(z,Math.hypot(x,y))/rad,
+        a.lng+((Math.atan2(y,x)/rad-a.lng+540)%360)-180]));
+      for(let i=0;i<4;i++) {
+        const mid=unit(c[i].map((v,j)=>v+c[(i+1)%4][j]));
+        queue.push(cell(unit(mid.map((x,j)=>x+(x-center[j])*.01))));
+      }
+    }
+    return rings;
+  }
+  function touches(a,c,radius) {
     return c.some((p,i)=>{
       const edge=minus(c[(i+1)%4],p);
       const t=Math.max(0,Math.min(1,dot(minus(a.v,p),edge)/dot(edge,edge)));
@@ -185,7 +207,7 @@ function droneNavigator(info) {
       else connect();
     }};
   }
-  const api={point,dist,wgs84,regular,bearing,route};
+  const api={point,dist,wgs84,regular,bearing,route,coverage};
   if(typeof window==='undefined') return api;
   if(typeof window.plugin!=='function') window.plugin=Object.assign(function(){},window.plugin);
   if(window.plugin.droneNavigator) return;
@@ -237,7 +259,7 @@ function droneNavigator(info) {
     @media(max-width:600px){#dn-panel .dn-head{padding:5px 8px} #dn-panel button{min-height:38px}}
     `;
     document.head.append(style);
-    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.13</small><button id="dn-home" title="Position zurücksetzen" aria-label="Position zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
+    box.innerHTML=`<div class="dn-head" title="Zum Verschieben ziehen"><span aria-hidden="true">⠿</span> Drone Navigator <small>0.1.0-beta.15</small><button id="dn-home" title="Position zurücksetzen" aria-label="Position zurücksetzen">↺</button><button id="dn-fold" aria-label="Panel ein- oder ausklappen">−</button></div>
     <div id="dn-progress" class="note" role="status" hidden></div>
     <button id="dn-continue" class="primary" hidden>Weiter prüfen · bis zu 12 Ansichten</button>
     <button id="dn-scan" hidden>Scan stoppen</button>
@@ -256,6 +278,8 @@ function droneNavigator(info) {
         <div class="note">Stable für freigegebene Versionen, Beta zum Testen. Der Kanal wechselt erst mit der Installation in IITC.</div>
       </section>
       <div id="dn-pick" class="note"></div>
+      <div class="row"><label><input id="dn-visited" type="checkbox"> Besucht</label>
+        <span class="note" id="dn-origin"></span><span style="margin-left:auto" id="dn-total"></span></div>
       <div class="row"><button id="dn-start">Als Start</button><button id="dn-end">Als Ziel</button><button id="dn-swap" title="Start und Ziel tauschen">Tauschen</button></div>
       <div id="dn-from"></div><div id="dn-to"></div>
       <div class="row"><label for="dn-profile">Routing</label>
@@ -291,6 +315,16 @@ function droneNavigator(info) {
         <div class="note">IITC Keys wird nur gelesen. Eigene Bestätigungen bleiben lokal. Portal auf der Karte auswählen, um den Bestand zu ergänzen.</div>
         <button id="dn-selectedkey" hidden></button>
         <button id="dn-unblock" hidden>Ausgeschlossene Schlüssel wieder zulassen</button>
+      </details>
+      <details><summary>Reichweite und Besuche</summary>
+        <label><input type="checkbox" id="dn-overlay" checked> Reichweite um die Auswahl</label>
+        <div class="note">Türkis zeigt den Radius, die Fläche das S2-Sichtmodell und Rot das Sprunglimit. Die tatsächliche Sichtbarkeit kann abweichen.</div>
+        <p class="note">„Gesamt“ zählt verschiedene Portale. Jede bestätigte Landung zählt zusätzlich für das jeweilige Portal. Manuelle und aus Drone Helper übernommene Haken bleiben lokal und belegen keine Anzahl.</p>
+        <div id="dn-landings"></div><div class="note" id="dn-dates"></div>
+        <button id="dn-geo">Landungen als GeoJSON exportieren</button>
+        <p class="note" id="dn-geoInfo" role="status">Enthält Orte, Anzahl sowie erste und letzte Bestätigung.</p>
+        <button id="dn-helper">Besuche aus Drone Helper übernehmen</button>
+        <div class="note" id="dn-visitInfo" role="status"></div>
       </details>
       <details><summary>Routenfarben</summary>
         <div class="dn-color"><label for="dn-color-regular">Regulär</label><input id="dn-color-regular" type="color">
@@ -376,7 +410,7 @@ function droneNavigator(info) {
       stable:{name:'Stable',url:feed+'stable/drone-navigator.user.js'},
       beta:{name:'Beta',url:feed+'drone-navigator.user.js'}
     };
-    const installed=info?.script?.version || '0.1.0.13';
+    const installed=info?.script?.version || '0.1.0.15';
     const cacheKey=prefix+'update.'+activeChannel+'.'+installed;
     const versionOK=v=>typeof v==='string' && /^\d{1,8}(?:\.\d{1,8}){2,3}$/.test(v);
     function compareVersions(a,b) {
@@ -770,6 +804,113 @@ function droneNavigator(info) {
         <path fill="#071729" d="M9 20L14 11H26L31 20L26 29H14Z"/>
         <path fill="white" transform="rotate(${angle} 20 20)" d="M20 12L26 27L20 24L14 27Z"/></svg>`});
     }
+    let pendingPortal=null, footprint;
+    const manualKey=storage+'.manualVisits', overlayKey=storage+'.overlay';
+    let manual=new Map(), visits=new Map(), readOnly=false;
+    try {
+      el('overlay').checked=localStorage.getItem(overlayKey)!=='0';
+      const entries=JSON.parse(localStorage.getItem(manualKey)||'[]');
+      if(!Array.isArray(entries)||!entries.every(e=>Array.isArray(e)&&typeof e[0]==='string'&&['Manuell','Drone Helper'].includes(e[1]))) throw Error();
+      manual=new Map(entries);
+    } catch {readOnly=true;put('visitInfo','Lokale Besuche nicht lesbar. Änderungen gesperrt.');}
+    const landings=new Map();
+    api.hasVisited=id=>visits.has(id);
+    api.getVisitStats=id=>{
+      const v=landings.get(id);
+      return {visited:visits.has(id),confirmedCount:v?.count??0,
+        firstConfirmedAt:v?.first??null,lastConfirmedAt:v?.last??null};
+    };
+    function refreshVisits(){
+      visits=new Map(manual);
+      landings.clear();
+      let total=0;
+      // The journal is keyed by jump ID, so a sync replay cannot add a second landing.
+      for(const r of Object.values(records)){
+        if(r.result!=='Erfolgreich'||!r.to.id) continue;
+        const id=r.to.id,t=Date.parse(r.time);
+        visits.set(id,'Bestätigt');
+        total++;
+        let v=landings.get(id);
+        if(!v){
+          v={count:0,first:r.time,last:r.time,portal:r.to};
+          landings.set(id,v);
+        }
+        v.count++;
+        if(t<Date.parse(v.first)) v.first=r.time;
+        if(t>Date.parse(v.last)){v.last=r.time;v.portal=r.to;}
+      }
+      put('landings',total+' bestätigte Landungen · '+landings.size+' verschiedene Ziele');
+      el('geo').disabled=!total;
+      visitLabel();
+      if(typeof window.CustomEvent==='function')
+        window.dispatchEvent(new window.CustomEvent('droneNavigator:visitsChanged'));
+    }
+    function visitLabel(){
+      const origin=visits.get(selected?.id),v=landings.get(selected?.id);
+      el('visited').checked=!!origin;
+      el('visited').disabled=!selected||readOnly||!!v;
+      put('origin',v?v.count+'× bestätigt':origin||'');
+      put('total','Gesamt · '+visits.size);
+      const date=t=>new Date(t).toLocaleString('de-DE');
+      put('dates',v?'Auswahl · '+(v.count>1?'Erstmals '+date(v.first)+' · ':'')+'Zuletzt '+date(v.last):'');
+    }
+    function geoData(){
+      return JSON.stringify({type:'FeatureCollection',features:Array.from(landings,([guid,v])=>({
+        type:'Feature',geometry:{type:'Point',coordinates:[v.portal.lng,v.portal.lat]},
+        properties:{guid,name:v.portal.name,...api.getVisitStats(guid)}
+      }))});
+    }
+    click('geo',async()=>{
+      if(!landings.size) return;
+      const data=geoData();
+      try {
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([data],{type:'application/geo+json'}));
+        a.download='Drone-Landungen-'+new Date().toISOString().slice(0,10)+'.geojson';
+        document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+        put('geoInfo','Download angefordert · '+landings.size+' Ziele');
+      } catch {
+        try {await navigator.clipboard.writeText(data);put('geoInfo','GeoJSON in die Zwischenablage kopiert.');}
+        catch {put('geoInfo','Export fehlgeschlagen.');}
+      }
+    });
+    function saveVisits(next,msg){
+      try {localStorage.setItem(manualKey,JSON.stringify([...next]));}
+      catch {visitLabel();return put('visitInfo','Speichern fehlgeschlagen.');}
+      manual=next;refreshVisits();put('visitInfo',msg);
+    }
+    el('visited').onchange=()=>{
+      if(el('visited').disabled||!selected) return visitLabel();
+      const next=new Map(manual);
+      if(el('visited').checked) next.set(selected.id,'Manuell'); else next.delete(selected.id);
+      saveVisits(next,'');
+    };
+    click('helper',()=>{
+      if(readOnly) return;
+      const source=window.plugin.dh_visits?.droneVisited;
+      if(!source) return put('visitInfo','Bitte Drone Helper für die Übernahme aktivieren.');
+      const add=Object.keys(source).filter(id=>/^[a-f0-9]{32}\.[a-f0-9]{2}$/i.test(id)&&source[id]?.visited===true&&!visits.has(id));
+      if(!add.length) return put('visitInfo','Keine neuen Besuchsmarkierungen gefunden.');
+      if(!window.confirm(add.length+' neue Besuche lokal übernehmen? Drone Helper bleibt unverändert.')) return;
+      const next=new Map(manual);
+      for(const id of add) next.set(id,'Drone Helper');
+      saveVisits(next,add.length+' Besuche übernommen.');
+    });
+    el('overlay').onchange=()=>{
+      try {localStorage.setItem(overlayKey,el('overlay').checked?'1':'0');}
+      catch {put('visitInfo','Anzeigeoption gilt nur für diese Sitzung.');}
+      render();
+    };
+    function drawSelection(opts){
+      visitLabel();
+      if(!selected||!el('overlay').checked||!validModel(opts)) return;
+      const key=[selected.lat,selected.lng,opts.radius].join('/');
+      if(footprint?.key!==key) footprint={key,rings:coverage(selected,opts.radius).map(r=>[r])};
+      const off={interactive:false,clickable:false,smoothFactor:0};
+      L.polygon(footprint.rings,{...off,color:'#407e93',opacity:.36,weight:.7,fillColor:'#6999ad',fillOpacity:.18}).addTo(layer);
+      for(const [radius,color] of [[opts.radius,'#1db6a8'],[opts.limit,'#f03737']])
+        L.circle(ll(selected),{...off,radius,color,weight:2,fill:false}).addTo(layer);
+    }
     function render() {
       if(!active) return;
       layer.clearLayers();
@@ -784,6 +925,7 @@ function droneNavigator(info) {
       if(end) L.circleMarker(ll(end),{radius:11,color:'#ffca66',fill:false,interactive:false}).addTo(layer);
       if(start) L.marker(ll(start),{icon:icon(path[1]?bearing(start,path[1]):0),interactive:false,clickable:false,keyboard:false,zIndexOffset:900}).addTo(layer);
       const opts=options();
+      drawSelection(opts);
       const valid=el('limit').validity.valid && opts.limit>=800;
       const extended=valid && opts.limit>STANDARD_HOP;
       el('range').classList.toggle('warn',extended||!valid);
@@ -849,6 +991,7 @@ function droneNavigator(info) {
     } catch {locked=true;warning='Lokaler Speicher nicht lesbar · Änderungen nur im Arbeitsspeicher. ';}
     const rows=()=>Object.values(records).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
     function history(save=false) {
+      refreshVisits();
       if(save && !locked) {
         try {localStorage.setItem(journalKey,JSON.stringify(records));warning='';}
         catch {warning='Speichern fehlgeschlagen · bitte exportieren. ';}
@@ -1009,14 +1152,14 @@ function droneNavigator(info) {
     click('plan',()=>{if(!scan) return plan(true);});
     click('reset',()=>{
       if((start||end||previous)&&!window.confirm('Gespeicherte Navigation und Ausschlüsse zurücksetzen? Das Sprungprotokoll bleibt erhalten.')) return;
-      start=end=selected=null;skip.clear();blocked.clear();clearPlan('',true);
+      start=end=selected=pendingPortal=null;skip.clear();blocked.clear();clearPlan('',true);
     });
     click('ok',()=>record(true));
     click('fail',()=>record(false));
     click('unskip',()=>{skip.clear();checkpoint();if(start&&end)plan();else render()});
     click('clear',()=>{
       if(el('sync').checked) return put('feedback','Bitte zuerst Sync ausschalten.');
-      if(locked || !window.confirm('Lokal löschen? Bei erneutem Sync können Cloud-Einträge zurückkehren.')) return;
+      if(locked || !window.confirm('Protokoll und daraus abgeleitete Besuche lokal löschen? Manuelle und übernommene Haken bleiben erhalten. Bei erneutem Sync können Cloud-Einträge zurückkehren.')) return;
       try {localStorage.removeItem(storage);localStorage.removeItem(journalKey);}
       catch {return put('feedback','Löschen fehlgeschlagen.');}
       log=[];for(const id of Object.keys(records)) delete records[id];
@@ -1027,10 +1170,12 @@ function droneNavigator(info) {
       clearPlan('Modell geändert · bitte neu planen.');
     };
     window.addHook('portalSelected',data=>{
-      if(!active||!data?.selectedPortalGuid) return;
-      selected=remember(data.selectedPortalGuid);
+      if(!active) return;
+      pendingPortal=data?.selectedPortalGuid||null;
+      selected=pendingPortal?remember(pendingPortal):null;
+      if(selected) pendingPortal=null;
       if(armed&&selected) choose(armed,selected);
-      else {put('pick',selected?'Auswahl · '+selected.name:'Portal noch nicht geladen');keyPanel();}
+      else render();
     });
     // One foreground scan, one IITC viewport at a time. Never issue Intel requests.
     const batchSize=12, bands=[0,1,-1,2,-2], covered=new Set();
@@ -1218,6 +1363,10 @@ function droneNavigator(info) {
     window.addHook('mapDataRefreshEnd',data=>{
       refresh=null;
       collect();
+      if(active&&pendingPortal&&cache.has(pendingPortal)){
+        selected=cache.get(pendingPortal);pendingPortal=null;
+        if(armed) choose(armed,selected); else render();
+      }
       const s=scan;
       if(!s||!live(s)) return;
       if(bad(data)||request()?.failedTileCount||request()?.staleTileCount) return fail(s,'Kartendaten unvollständig.');
@@ -1239,7 +1388,7 @@ function droneNavigator(info) {
       if(active) return;
       checkForUpdates();
       active=true;map.getContainer().append(box);collect();
-      selected=remember(window.selectedPortal);render();
+      selected=remember(window.selectedPortal);pendingPortal=selected?null:window.selectedPortal;render();
       observer?.observe(host);observer?.observe(box);
       window.addEventListener('resize',queuePlace);
       viewport?.addEventListener('resize',queuePlace);
@@ -1268,7 +1417,7 @@ function droneNavigator(info) {
 if(typeof window==='undefined' && typeof module!=='undefined') module.exports=droneNavigator({});
 else {
   const script=document.createElement('script');
-  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({script:{name:'Drone Navigator',version:'0.1.0.13',description:'Drohnenrouten für IITC'}})+');';
+  script.textContent='('+droneNavigator.toString()+')('+JSON.stringify({script:{name:'Drone Navigator',version:'0.1.0.15',description:'Drohnenrouten für IITC'}})+');';
   (document.head||document.documentElement).appendChild(script);
   script.remove();
 }
